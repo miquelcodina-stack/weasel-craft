@@ -197,31 +197,46 @@ main{width:min(760px,100%)}.top{display:flex;align-items:center;gap:12px;margin-
  });
  play.addEventListener('click',async()=>{
   if(!selectedId){status.textContent='Primero importa un archivo HTML.';return;}
+  // Abrir la pestaña durante el gesto del usuario evita que Chrome bloquee el popup tras los awaits.
+  const gameTab=window.open('about:blank','_blank');
+  if(!gameTab){status.textContent='El navegador ha bloqueado la pestaña nueva. Permite las ventanas emergentes y vuelve a pulsar PLAY.';return;}
   try{
    const client=await new Promise((resolve,reject)=>{
     const request=db.transaction(STORE,'readonly').objectStore(STORE).get(selectedId);
     request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
    });
-   if(!client){await refreshList();status.textContent='Ese cliente ya no está guardado. Vuelve a importarlo.';return;}
-   let launchBlob=client.blob;
-   const instanceTitle=localStorage.getItem('weasel-instance-title')||client.name.replace(/\\.html?$/i,'');
-   const instanceIcon=localStorage.getItem('weasel-instance-icon');
-   if(instanceTitle||instanceIcon){
-    let source=await client.blob.text();
-    const parsed=new DOMParser().parseFromString(source,'text/html');
-    if(instanceTitle)parsed.title=instanceTitle;
-    if(instanceIcon){
-     parsed.querySelectorAll('link[rel~="icon"]').forEach(node=>node.remove());
-     const iconLink=parsed.createElement('link');iconLink.rel='icon';iconLink.href=instanceIcon;parsed.head.append(iconLink);
-    }
-    launchBlob=new Blob(['<!doctype html>\\n'+parsed.documentElement.outerHTML],{type:'text/html'});
+   if(!client){gameTab.close();await refreshList();status.textContent='Ese cliente ya no está guardado. Vuelve a importarlo.';return;}
+   const customTitle=localStorage.getItem('weasel-instance-title')||'';
+   const instanceTitle=customTitle.trim()||client.name.replace(/\.html?$/i,'');
+   const instanceIcon=localStorage.getItem('weasel-instance-icon')||'';
+   let source=await client.blob.text();
+   const parsed=new DOMParser().parseFromString(source,'text/html');
+   if(!parsed.head){
+    const head=parsed.createElement('head');
+    parsed.documentElement.insertBefore(head,parsed.body||null);
    }
+   if(instanceTitle){
+    let titleNode=parsed.querySelector('head title');
+    if(!titleNode){titleNode=parsed.createElement('title');parsed.head.appendChild(titleNode);}
+    titleNode.textContent=instanceTitle;
+   }
+   if(instanceIcon){
+    parsed.querySelectorAll('link[rel~="icon"],link[rel="shortcut icon"]').forEach(node=>node.remove());
+    const iconLink=parsed.createElement('link');
+    iconLink.setAttribute('rel','icon');
+    iconLink.setAttribute('href',instanceIcon);
+    parsed.head.appendChild(iconLink);
+   }
+   const finalHtml='<!doctype html>\n'+parsed.documentElement.outerHTML;
+   const launchBlob=new Blob([finalHtml],{type:'text/html;charset=utf-8'});
    const url=URL.createObjectURL(launchBlob);
-   const gameTab=window.open(url,'_blank');
-   if(!gameTab){URL.revokeObjectURL(url);status.textContent='El navegador ha bloqueado la pestaña nueva. Permite las ventanas emergentes y vuelve a pulsar PLAY.';return;}
-   try{gameTab.opener=null;}catch(_){}
-   status.textContent='Cliente abierto en una pestaña nueva. El launcher sigue disponible aquí.';
-  }catch(error){status.textContent='No se pudo abrir el cliente: '+error.message;}
+   gameTab.opener=null;
+   gameTab.location.replace(url);
+   status.textContent='Cliente abierto con la apariencia personalizada. Título: '+instanceTitle+(instanceIcon?' · favicon personalizado aplicado':'');
+  }catch(error){
+   try{gameTab.close();}catch(_){}
+   status.textContent='No se pudo abrir el cliente: '+error.message;
+  }
  });
  (async()=>{
   try{
