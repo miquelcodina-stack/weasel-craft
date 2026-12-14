@@ -41,7 +41,12 @@ main{width:min(760px,100%)}.top{display:flex;align-items:center;gap:12px;margin-
    <label for="tabTitle">Título de la pestaña</label><input id="tabTitle" type="text" maxlength="60" placeholder="WeaselCraft">
    <label for="tabIconFile">Favicon personalizado</label><input id="tabIconFile" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon">
    <div class="setting-actions"><button class="choose" id="saveTabSettings" type="button">Guardar cambios</button><button class="choose" id="resetTabSettings" type="button">Restablecer</button></div>
-   <p class="notice"></p>
+   <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+   <strong>Apariencia de la instancia (cliente importado)</strong>
+   <label for="instanceTitle">Título al abrir el cliente</label><input id="instanceTitle" type="text" maxlength="80" placeholder="Mi cliente">
+   <label for="instanceIconFile">Favicon de la instancia</label><input id="instanceIconFile" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon">
+   <div class="setting-actions"><button class="choose" id="saveInstanceSettings" type="button">Guardar apariencia de instancia</button><button class="choose" id="resetInstanceSettings" type="button">Restablecer</button></div>
+   <p class="notice">Estos ajustes se aplican al HTML importado al abrirlo, sin modificar el archivo original guardado.</p>
   </section>
   <div class="status" id="status" role="status" aria-live="polite">Los clientes importados se guardarán en este navegador, incluso al cerrar la pestaña.</div>
   <div class="meta"><span class="pill">Instalable como aplicación</span><span class="pill">Ejecución directa</span><span class="pill">Pointer lock bajo petición</span><span class="pill">No installation</span></div>
@@ -62,6 +67,9 @@ main{width:min(760px,100%)}.top{display:flex;align-items:center;gap:12px;margin-
  const settingsButton=document.getElementById('openSettings');
  const titleInput=document.getElementById('tabTitle');
  const iconInput=document.getElementById('tabIconFile');
+ const instanceTitleInput=document.getElementById('instanceTitle');
+ const instanceIconInput=document.getElementById('instanceIconFile');
+ let pendingInstanceIcon='';
  let installPrompt=null, pendingIcon='';
  function toggleSettings(){settingsPanel.classList.toggle('open');}
  settingsButton.addEventListener('click',toggleSettings);
@@ -93,6 +101,27 @@ main{width:min(760px,100%)}.top{display:flex;align-items:center;gap:12px;margin-
   applyTabSettings();status.textContent='Apariencia de pestaña restablecida.';
  });
  applyTabSettings();
+ instanceTitleInput.value=localStorage.getItem('weasel-instance-title')||'';
+ instanceIconInput.addEventListener('change',()=>{
+  const file=instanceIconInput.files&&instanceIconInput.files[0];if(!file)return;
+  if(file.size>1024*1024){status.textContent='El icono de instancia debe pesar menos de 1 MB.';instanceIconInput.value='';return;}
+  const reader=new FileReader();
+  reader.onload=()=>{pendingInstanceIcon=String(reader.result);status.textContent='Icono de instancia listo. Guarda los cambios.';};
+  reader.readAsDataURL(file);
+ });
+ document.getElementById('saveInstanceSettings').addEventListener('click',()=>{
+  const title=instanceTitleInput.value.trim();
+  if(title)localStorage.setItem('weasel-instance-title',title);
+  else localStorage.removeItem('weasel-instance-title');
+  if(pendingInstanceIcon)localStorage.setItem('weasel-instance-icon',pendingInstanceIcon);
+  pendingInstanceIcon='';
+  status.textContent='Apariencia de la instancia guardada para los próximos lanzamientos.';
+ });
+ document.getElementById('resetInstanceSettings').addEventListener('click',()=>{
+  localStorage.removeItem('weasel-instance-title');localStorage.removeItem('weasel-instance-icon');
+  instanceTitleInput.value='';instanceIconInput.value='';pendingInstanceIcon='';
+  status.textContent='Apariencia de la instancia restablecida.';
+ });
  window.addEventListener('beforeinstallprompt',event=>{
   event.preventDefault();installPrompt=event;installButton.hidden=false;
  });
@@ -174,7 +203,20 @@ main{width:min(760px,100%)}.top{display:flex;align-items:center;gap:12px;margin-
     request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
    });
    if(!client){await refreshList();status.textContent='Ese cliente ya no está guardado. Vuelve a importarlo.';return;}
-   const url=URL.createObjectURL(client.blob);
+   let launchBlob=client.blob;
+   const instanceTitle=localStorage.getItem('weasel-instance-title')||client.name.replace(/\\.html?$/i,'');
+   const instanceIcon=localStorage.getItem('weasel-instance-icon');
+   if(instanceTitle||instanceIcon){
+    let source=await client.blob.text();
+    const parsed=new DOMParser().parseFromString(source,'text/html');
+    if(instanceTitle)parsed.title=instanceTitle;
+    if(instanceIcon){
+     parsed.querySelectorAll('link[rel~="icon"]').forEach(node=>node.remove());
+     const iconLink=parsed.createElement('link');iconLink.rel='icon';iconLink.href=instanceIcon;parsed.head.append(iconLink);
+    }
+    launchBlob=new Blob(['<!doctype html>\\n'+parsed.documentElement.outerHTML],{type:'text/html'});
+   }
+   const url=URL.createObjectURL(launchBlob);
    const gameTab=window.open(url,'_blank');
    if(!gameTab){URL.revokeObjectURL(url);status.textContent='El navegador ha bloqueado la pestaña nueva. Permite las ventanas emergentes y vuelve a pulsar PLAY.';return;}
    try{gameTab.opener=null;}catch(_){}
